@@ -1,0 +1,24 @@
+[package]
+name = "kitty-sessions"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "kitty remote control, agent detection and session files, for purrmux and the shell"
+publish = false
+
+[lib]
+name = "kitty_sessions"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kitty-sessions"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+lexopt = "0.3.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
