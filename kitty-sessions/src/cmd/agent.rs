@@ -152,10 +152,20 @@ const COMMANDS: [&str; 8] = [
     "list", "spawn", "screen", "send", "focus", "close", "wait", "worktrees",
 ];
 
+/// The positionals a subcommand takes.
+fn positionals(command: &str) -> &'static [&'static str] {
+    match command {
+        "screen" | "focus" | "close" | "wait" => &["window_id"],
+        "send" => &["window_id", "text"],
+        _ => &[],
+    }
+}
+
 fn parse(args: Vec<OsString>) -> Result<(String, Opts), String> {
     let mut p = parser(args);
     let mut o = Opts::default();
     let mut command: Option<String> = None;
+    let mut extras = Extras::default();
     loop {
         let arg = p.next().map_err(|e| e.to_string())?;
         let Some(arg) = arg else { break };
@@ -221,32 +231,37 @@ fn parse(args: Vec<OsString>) -> Result<(String, Opts), String> {
                 }
             }
             (Some("worktrees"), Long("repo")) => o.repo = Some(value(&mut p)?),
-            (Some(_), Value(v)) => o.positional.push(v.to_string_lossy().into_owned()),
-            (_, other) => return Err(other.unexpected().to_string()),
+            (Some(name), Value(v)) => {
+                let v = v.to_string_lossy().into_owned();
+                if o.positional.len() < positionals(name).len() {
+                    o.positional.push(v);
+                } else {
+                    extras.push(v);
+                }
+            }
+            (_, other) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
         }
     }
     let command = command.ok_or("the following arguments are required: command")?;
 
-    let wants: &[&str] = match command.as_str() {
-        "screen" | "focus" | "close" | "wait" => &["window_id"],
-        "send" => &["window_id", "text"],
-        _ => &[],
-    };
+    // argparse converts window_id as it reads it, so a bad one is reported
+    // before anything missing, and strays come last.
+    let wants = positionals(&command);
+    if wants.first() == Some(&"window_id")
+        && let Some(first) = o.positional.first()
+        && first.trim().parse::<i64>().is_err()
+    {
+        return Err(format!("argument window_id: invalid int value: '{first}'"));
+    }
     if o.positional.len() < wants.len() {
         let missing = wants[o.positional.len()..].join(", ");
         return Err(format!("the following arguments are required: {missing}"));
     }
-    if o.positional.len() > wants.len() {
-        return Err(format!(
-            "unrecognized arguments: {}",
-            o.positional[wants.len()..].join(" ")
-        ));
-    }
-    if wants.first() == Some(&"window_id") && o.positional[0].trim().parse::<i64>().is_err() {
-        return Err(format!(
-            "argument window_id: invalid int value: '{}'",
-            o.positional[0]
-        ));
+    if let Some(message) = extras.message() {
+        return Err(message);
     }
     Ok((command, o))
 }

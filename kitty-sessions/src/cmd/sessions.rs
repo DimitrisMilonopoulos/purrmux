@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use kitty_sessions::log::Log;
 use kitty_sessions::rc::exit_code;
-use kitty_sessions::sessions::{self, EntryType, Ensured, Labels, MAIN_LISTEN_ON_ENV};
+use kitty_sessions::sessions::{self, Ensured, Labels, MAIN_LISTEN_ON_ENV};
 use kitty_sessions::{Kitty, fzf, git, py};
 
 use super::*;
@@ -221,38 +221,6 @@ fn delete_one(ctx: &Ctx) -> i32 {
 
 // --- pick and open (or edit) --------------------------------------------------------
 
-/// Write or refresh the session file, reporting as the Python does.
-fn ensure_file(ctx: &Ctx, name: &str, path: &str) -> Result<PathBuf, i32> {
-    let (template, errors) =
-        sessions::read_template(ctx.template.as_deref(), &sessions::default_template_path());
-    for e in errors {
-        ctx.emit_err(&e);
-    }
-    let Some(template) = template else {
-        return Err(1);
-    };
-
-    match sessions::ensure_session_file(&ctx.dir, name, path, ctx.target_window, &template) {
-        Err(message) => {
-            ctx.emit_err(&message);
-            Err(1)
-        }
-        Ok((file, outcome)) => {
-            match outcome {
-                Ensured::Unchanged | Ensured::KeptUserFile => {}
-                Ensured::Refreshed => {
-                    ctx.debug(&format!("Refreshing managed session file: {}", file.display()));
-                    ctx.debug(&format!("Creating session file: {}", file.display()));
-                }
-                Ensured::Created => {
-                    ctx.debug(&format!("Creating session file: {}", file.display()));
-                }
-            }
-            Ok(file)
-        }
-    }
-}
-
 fn confirm_close(name: &str, is_active: bool) -> bool {
     let prompt = if is_active {
         format!("Close active session '{name}'? [y/N]: ")
@@ -288,10 +256,6 @@ fn pick(ctx: &Ctx, editing: bool) -> i32 {
         }
     };
     let paths = sessions::zoxide_paths(&output);
-    let mut by_name: std::collections::HashMap<String, String> = Default::default();
-    for path in &paths {
-        by_name.entry(sessions::path_name(path)).or_insert_with(|| path.clone());
-    }
 
     if let Err(e) = std::fs::create_dir_all(&ctx.dir) {
         ctx.emit_err(&format!(
@@ -383,25 +347,38 @@ fn pick(ctx: &Ctx, editing: bool) -> i32 {
         };
     }
 
-    let (name, path) = match entry.entry_type {
-        EntryType::Session => {
-            let name = sessions::stem(&entry.session_file);
-            let path = by_name.get(&name).cloned();
-            (name, path)
+    let (name, path) = sessions::entry_target(entry, &paths);
+    let prepared = sessions::prepare_session_file(
+        &ctx.dir,
+        &name,
+        path.as_deref(),
+        &entry.session_file,
+        ctx.target_window,
+        ctx.template.as_deref(),
+    );
+    match &prepared {
+        Err(messages) => messages.iter().for_each(|m| ctx.emit_err(m)),
+        Ok(p) => {
+            p.warnings.iter().for_each(|m| ctx.emit_err(m));
+            match p.ensured {
+                Some(Ensured::Refreshed) => {
+                    ctx.debug(&format!("Refreshing managed session file: {}", p.file.display()));
+                    ctx.debug(&format!("Creating session file: {}", p.file.display()));
+                }
+                Some(Ensured::Created) => {
+                    ctx.debug(&format!("Creating session file: {}", p.file.display()));
+                }
+                _ => {}
+            }
         }
-        EntryType::Path => (entry.session_name.clone(), entry.session_path.clone()),
-    };
-    let mut file = Ok(entry.session_file.clone());
-    if let Some(path) = &path {
-        file = ensure_file(ctx, &name, path);
     }
     ctx.debug(&format!(
         "Variables set: session={name} path={}",
         path.as_deref().filter(|p| !p.is_empty()).unwrap_or("n/a")
     ));
-    let file = match file {
-        Ok(file) => file,
-        Err(code) => return code,
+    let file = match prepared {
+        Ok(p) => p.file,
+        Err(_) => return 1,
     };
     ctx.debug(&format!(
         "Opening:{} editing={}",
@@ -452,9 +429,10 @@ pub fn main(args: Vec<OsString>) -> i32 {
 
     // argparse's SystemExit is caught and turned into 1, help included.
     let fail = |e: String| {
-        eprintln!("{USAGE}\n{PROG}: error: {e}");
+        usage_error(PROG, USAGE, e);
         1
     };
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -485,10 +463,16 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 print!("{HELP}");
                 return 1;
             }
-            Ok(Some(other)) => return fail(other.unexpected().to_string()),
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
             Ok(None) => break,
             Err(e) => return fail(e.to_string()),
         }
+    }
+    if let Some(message) = extras.message() {
+        return fail(message);
     }
 
     let remote_to = resolve_main_listen_on(main_listen_on.as_deref(), &log);

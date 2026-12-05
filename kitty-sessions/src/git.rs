@@ -39,40 +39,47 @@ pub fn branch_for_cwd(cwd: &str) -> String {
     branch
 }
 
-fn find_branch(path: &Path) -> String {
+/// The git directory of the repo `path` is anywhere inside: the nearest
+/// `.git` up the tree, followed through a worktree's (or submodule's)
+/// `gitdir:` file. A `.git` file that isn't one is skipped, and an unreadable
+/// one ends the search, as agents.py has it. Its `HEAD` is the file to watch
+/// for branch switches: see [`head_for`].
+pub fn git_dir_for(path: &Path) -> Option<PathBuf> {
     for candidate in path.ancestors() {
         let dotgit = candidate.join(".git");
-        let mut git_dir: Option<PathBuf> = None;
-
         if dotgit.is_dir() {
-            git_dir = Some(dotgit);
-        } else if dotgit.is_file() {
-            let Ok(spec) = std::fs::read_to_string(&dotgit) else {
-                break;
-            };
+            return Some(dotgit);
+        }
+        if dotgit.is_file() {
+            let spec = std::fs::read_to_string(&dotgit).ok()?;
             let spec = spec.trim();
             let (prefix, value) = spec.split_once(':').unwrap_or((spec, ""));
             let value = value.trim();
             if prefix == "gitdir" && !value.is_empty() {
                 let dir = PathBuf::from(value);
-                git_dir = Some(if dir.is_absolute() {
-                    dir
-                } else {
-                    candidate.join(dir)
-                });
+                return Some(if dir.is_absolute() { dir } else { candidate.join(dir) });
             }
         }
-        let Some(git_dir) = git_dir else { continue };
-
-        let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) else {
-            break;
-        };
-        return branch_from_head(head.trim());
     }
-    String::new()
+    None
 }
 
-fn branch_from_head(head: &str) -> String {
+/// The `HEAD` that says which branch `path` is on.
+pub fn head_for(path: &Path) -> Option<PathBuf> {
+    git_dir_for(path).map(|dir| dir.join("HEAD"))
+}
+
+fn find_branch(path: &Path) -> String {
+    head_for(path)
+        .and_then(|head| std::fs::read_to_string(head).ok())
+        .map(|head| branch_from_head(&head))
+        .unwrap_or_default()
+}
+
+/// The branch a `HEAD` file names: the branch, or a detached HEAD's first
+/// seven characters; `""` for an empty one.
+pub fn branch_from_head(head: &str) -> String {
+    let head = head.trim();
     match head.strip_prefix("ref: refs/heads/") {
         Some(branch) => branch.to_string(),
         None => head.chars().take(7).collect(),

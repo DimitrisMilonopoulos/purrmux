@@ -233,6 +233,28 @@ pub fn status_counts(agents: &[Agent]) -> String {
         .join(" · ")
 }
 
+/// Windows to drop attention on: the one you are looking at, if it carries
+/// `agent_attention`. (The watcher does this on focus inside kitty; this is
+/// for windows a reader finds that way regardless, e.g. from before the
+/// watcher was loaded.)
+pub fn attention_to_clear(state: &Value) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for os_window in os_windows(state).filter(|o| truthy(o.get("is_focused"))) {
+        for tab in dicts(os_window, "tabs").filter(|t| truthy(t.get("is_focused"))) {
+            for window in dicts(tab, "windows").filter(|w| truthy(w.get("is_focused"))) {
+                let flagged = py::as_object(window.get("user_vars"))
+                    .and_then(|vars| vars.get("agent_attention"))
+                    .and_then(Value::as_str)
+                    == Some("1");
+                if flagged && let Some(id) = py::as_int(window.get("id")) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
 /// Whether a window from `ls` is an agent's: the guard everything that acts
 /// goes through.
 pub fn is_agent_window(window: &Map<String, Value>) -> bool {

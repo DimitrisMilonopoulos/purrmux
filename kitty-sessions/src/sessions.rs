@@ -620,12 +620,170 @@ pub fn py_os_error(e: &std::io::Error, path: &Path) -> String {
     }
 }
 
+/// Where you are among the open sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionFocus {
+    /// The session you were last in: the active tab of the OS window kitty
+    /// says had focus last. `""` if that tab is in no session.
+    pub current: String,
+    /// For each open session, the window to show or raise: the active window
+    /// of its active tab, else of the first tab found.
+    pub windows: HashMap<String, i64>,
+}
+
+/// kitty's "active" flag can't say which session is current on its own: with
+/// each session in an OS window of its own, every open session's tab is
+/// active. kitty does remember which OS window had focus last, the one you
+/// left to open a picker. `known` is [`known_names`].
+pub fn session_focus(state: &Value, known: &HashSet<String>) -> SessionFocus {
+    let mut focus = SessionFocus::default();
+    for os_window in os_windows(state) {
+        for tab in dicts(os_window, "tabs") {
+            let name = infer_tab_session_name(tab, known);
+            if name.is_empty() {
+                continue;
+            }
+            let active = truthy(tab.get("is_active"));
+            if active && truthy(os_window.get("last_focused")) {
+                focus.current = name.clone();
+            }
+            // The active tab's window wins over whatever tab came first.
+            if focus.windows.contains_key(&name) && !active {
+                continue;
+            }
+            let windows: Vec<_> = dicts(tab, "windows").collect();
+            let window = windows.iter().find(|w| truthy(w.get("is_active"))).or(windows.first());
+            if let Some(id) = window.and_then(|w| py::as_int(w.get("id"))) {
+                focus.windows.insert(name, id);
+            }
+        }
+    }
+    focus
+}
+
 // --- acting on sessions ----------------------------------------------------------
 
 /// Open (or switch to) the session in `file`.
 pub fn goto_session(kitty: &Kitty, file: &Path) -> Option<std::process::Output> {
     let file = file.to_string_lossy();
     kitty.kitten(&["action", "goto_session", &file], None)
+}
+
+/// The name a picker entry opens under, and the directory its session file is
+/// written from: a session file's own name, with the directory zoxide knows by
+/// that name if any (the first one, as the picker's lookup takes it); a zoxide
+/// path's name and path.
+pub fn entry_target(entry: &PickerEntry, zoxide_paths: &[String]) -> (String, Option<String>) {
+    match entry.entry_type {
+        EntryType::Session => {
+            let name = stem(&entry.session_file);
+            let path = zoxide_paths.iter().find(|p| path_name(p) == name).cloned();
+            (name, path)
+        }
+        EntryType::Path => (entry.session_name.clone(), entry.session_path.clone()),
+    }
+}
+
+/// A session file ready to open.
+pub struct Prepared {
+    pub file: PathBuf,
+    /// What happened to the file; None when there was no directory to write
+    /// it from and the entry's own file is used as it is.
+    pub ensured: Option<Ensured>,
+    /// Template candidates that couldn't be read, though one later could.
+    pub warnings: Vec<String>,
+}
+
+/// Write or refresh the session file for `name` from the template when there
+/// is a directory (`path`) to write it from; otherwise use `fallback`, the
+/// file already on disk. Err holds every message to report, in order.
+pub fn prepare_session_file(
+    dir: &Path,
+    name: &str,
+    path: Option<&str>,
+    fallback: &Path,
+    target_window: bool,
+    template: Option<&Path>,
+) -> Result<Prepared, Vec<String>> {
+    let Some(path) = path else {
+        return Ok(Prepared {
+            file: fallback.to_path_buf(),
+            ensured: None,
+            warnings: Vec::new(),
+        });
+    };
+    let (text, mut messages) = read_template(template, &default_template_path());
+    let Some(text) = text else {
+        return Err(messages);
+    };
+    match ensure_session_file(dir, name, path, target_window, &text) {
+        Ok((file, ensured)) => Ok(Prepared {
+            file,
+            ensured: Some(ensured),
+            warnings: messages,
+        }),
+        Err(message) => {
+            messages.push(message);
+            Err(messages)
+        }
+    }
+}
+
+/// What a session picker's Enter does: write or refresh the session file in
+/// [`session_dir`] from the default template when `path` (the directory) is
+/// known, then `goto_session` in `kitty`, the main instance. With `kitty`
+/// None, no kitty is running, so one is started on the file instead
+/// (`kitty --session`, detached). Returns the session file opened.
+///
+/// `session_file` is the entry's own file, used as it is when there's no
+/// `path`; `name` and `path` are [`entry_target`]'s. Raising the window is
+/// the caller's business.
+pub fn open_session(
+    kitty: Option<&Kitty>,
+    name: &str,
+    path: Option<&str>,
+    session_file: &Path,
+    target_window: bool,
+) -> Result<PathBuf, String> {
+    let path = path.filter(|p| !p.is_empty());
+    let dir = session_dir();
+    if path.is_some() {
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            format!(
+                "kitty-zoxide-sessions: failed to create session directory ({})",
+                py_os_error(&e, &dir)
+            )
+        })?;
+    }
+    let file = prepare_session_file(&dir, name, path, session_file, target_window, None)
+        .map_err(|messages| messages.join("\n"))?
+        .file;
+
+    let Some(kitty) = kitty else {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new("kitty")
+            .arg("--session")
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("kitty --session {}: {e}", file.display()))?;
+        return Ok(file);
+    };
+    match goto_session(kitty, &file) {
+        None => Err("kitty-zoxide-sessions: could not run kitten for goto_session".into()),
+        Some(out) if out.status.success() => Ok(file),
+        Some(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if err.is_empty() {
+                format!("kitty-zoxide-sessions: goto_session failed ({})", out.status)
+            } else {
+                err
+            })
+        }
+    }
 }
 
 /// Close every tab of an open session, the active ones last.

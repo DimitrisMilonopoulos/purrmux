@@ -9,8 +9,8 @@ use kitty_sessions::{Kitty, collect_agents, fzf, py};
 
 use super::*;
 
-const PROG: &str = "attention-picker";
-const USAGE: &str = "usage: attention-picker [-h] [--ansi] [--attention-only]";
+const PROG: &str = "attention-picker.py";
+const USAGE: &str = "usage: attention-picker.py [-h] [--ansi] [--attention-only]";
 
 /// One fzf row's display: marker, status, agent, title, then where it is.
 pub fn label(agent: &Agent, ansi: bool) -> String {
@@ -51,6 +51,7 @@ pub fn parse_expect(stdout: &str) -> Option<(String, Option<i64>)> {
 
 pub fn main(args: Vec<OsString>) -> i32 {
     let (mut ansi, mut attention_only) = (false, false);
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -60,10 +61,16 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 println!("{USAGE}");
                 return 0;
             }
-            Ok(Some(other)) => return usage_error(PROG, USAGE, other.unexpected()),
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
             Ok(None) => break,
             Err(e) => return usage_error(PROG, USAGE, e),
         }
+    }
+    if let Some(message) = extras.message() {
+        return usage_error(PROG, USAGE, message);
     }
 
     let kitty = Kitty::new("agents");

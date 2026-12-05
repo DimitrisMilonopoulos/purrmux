@@ -186,6 +186,7 @@ fn toggle_transform() -> i32 {
 pub fn main(args: Vec<OsString>) -> i32 {
     let (mut ansi, mut auto_close, mut toggle) = (false, false, false);
     let mut scope = "session".to_string();
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -207,10 +208,16 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 println!("{USAGE}");
                 return 0;
             }
-            Ok(Some(other)) => return usage_error(PROG, USAGE, other.unexpected()),
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
             Ok(None) => break,
             Err(e) => return usage_error(PROG, USAGE, e),
         }
+    }
+    if let Some(message) = extras.message() {
+        return usage_error(PROG, USAGE, message);
     }
 
     if toggle {

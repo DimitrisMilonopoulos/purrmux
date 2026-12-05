@@ -302,6 +302,28 @@ impl Kitty {
         }
     }
 
+    /// [`Kitty::rc`] for a command whose data is text, such as `get-colors`.
+    /// Socket only: no kitten fallback.
+    pub fn rc_text(&self, cmd: &str, payload: Value) -> Option<String> {
+        match self.rc(cmd, payload) {
+            Some(Value::String(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// `ls` over the socket only: None rather than spawning kitten. For a
+    /// caller that reads often and would rather skip a beat than fork.
+    pub fn state_socket(&self) -> Option<Value> {
+        serde_json::from_str(&self.rc_text("ls", json!({}))?).ok()
+    }
+
+    /// A window's text over the socket only (see [`Kitty::screen_text`]).
+    /// Equal to kitten's output without its trailing newline.
+    pub fn screen_text_socket(&self, window_id: i64, ansi: bool, extent: &str) -> Option<String> {
+        let payload = json!({"match": format!("id:{window_id}"), "extent": extent, "ansi": ansi});
+        self.rc_text("get-text", payload)
+    }
+
     /// Drop the held connection.
     pub fn close(&self) {
         *self.held.lock().unwrap() = None;
@@ -322,12 +344,7 @@ impl Kitty {
 
     /// The whole `ls` tree, over the socket if it answers, else through kitten.
     pub fn state(&self) -> Option<Value> {
-        if let Some(Value::String(text)) = self.rc("ls", json!({}))
-            && let Ok(state) = serde_json::from_str(&text)
-        {
-            return Some(state);
-        }
-        self.state_via_kitten(&[])
+        self.state_socket().or_else(|| self.state_via_kitten(&[]))
     }
 
     /// As [`Kitty::state`], but a failure is the caller's to report: Err
@@ -377,8 +394,7 @@ impl Kitty {
     /// What one window is showing: `screen` is the visible rows, `all` adds
     /// the scrollback.
     pub fn screen_text(&self, window_id: i64, ansi: bool, extent: &str) -> Option<String> {
-        let payload = json!({"match": format!("id:{window_id}"), "extent": extent, "ansi": ansi});
-        if let Some(Value::String(text)) = self.rc("get-text", payload) {
+        if let Some(text) = self.screen_text_socket(window_id, ansi, extent) {
             return Some(text);
         }
         let matcher = format!("id:{window_id}");

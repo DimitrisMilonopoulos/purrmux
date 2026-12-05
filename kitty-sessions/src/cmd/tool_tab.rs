@@ -96,6 +96,7 @@ fn launch_tool(kitty: &Kitty, tool: &str, title: &str, global: bool) -> i32 {
 
 pub fn main(args: Vec<OsString>) -> i32 {
     let (mut tool, mut title, mut global) = (None::<String>, None::<String>, false);
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -109,10 +110,10 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 return 0;
             }
             Ok(Some(Value(v))) if tool.is_none() => tool = Some(v.to_string_lossy().into_owned()),
-            Ok(Some(Value(v))) => {
-                return usage_error(PROG, USAGE, format!("unrecognized arguments: {}", v.to_string_lossy()));
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
             }
-            Ok(Some(other)) => return usage_error(PROG, USAGE, other.unexpected()),
             Ok(None) => break,
             Err(e) => return usage_error(PROG, USAGE, e),
         }
@@ -120,6 +121,9 @@ pub fn main(args: Vec<OsString>) -> i32 {
     let Some(tool) = tool else {
         return usage_error(PROG, USAGE, "the following arguments are required: tool");
     };
+    if let Some(message) = extras.message() {
+        return usage_error(PROG, USAGE, message);
+    }
     let title = title.filter(|t| !t.is_empty()).unwrap_or_else(|| tool.clone());
 
     let kitty = Kitty::new(PROG);

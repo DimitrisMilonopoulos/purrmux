@@ -19,8 +19,8 @@ use serde_json::Value as Json;
 
 use super::*;
 
-const PROG: &str = "agent-overview";
-const USAGE: &str = "usage: agent-overview [-h] [--ansi] [--list] [--screen WINDOW_ID] [--header] [--main-listen-on MAIN_LISTEN_ON] [--hold-on-empty]";
+const PROG: &str = "agent-overview.py";
+const USAGE: &str = "usage: agent-overview.py [-h] [--ansi] [--list] [--screen WINDOW_ID] [--header] [--main-listen-on MAIN_LISTEN_ON] [--hold-on-empty]";
 const REFRESH: Duration = Duration::from_secs(2);
 /// fzf reads NUL-separated records, which lets one hold a newline.
 const RECORD_SEPARATOR: &str = "\0";
@@ -275,6 +275,7 @@ pub fn main(args: Vec<OsString>) -> i32 {
     let (mut ansi, mut list, mut header, mut hold) = (false, false, false, false);
     let mut screen: Option<String> = None;
     let mut main_listen_on: Option<String> = None;
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -294,10 +295,16 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 println!("{USAGE}");
                 return 0;
             }
-            Ok(Some(other)) => return usage_error(PROG, USAGE, other.unexpected()),
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
             Ok(None) => break,
             Err(e) => return usage_error(PROG, USAGE, e),
         }
+    }
+    if let Some(message) = extras.message() {
+        return usage_error(PROG, USAGE, message);
     }
 
     let kitty = Kitty::new("agents");

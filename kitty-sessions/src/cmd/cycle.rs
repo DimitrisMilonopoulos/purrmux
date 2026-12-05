@@ -45,6 +45,7 @@ fn current_session(state: &Json, known: &std::collections::HashSet<String>) -> S
 
 pub fn main(args: Vec<OsString>) -> i32 {
     let mut prev = false;
+    let mut extras = Extras::default();
     let mut p = parser(args);
     loop {
         match p.next() {
@@ -53,10 +54,16 @@ pub fn main(args: Vec<OsString>) -> i32 {
                 println!("{USAGE}");
                 return 0;
             }
-            Ok(Some(other)) => return usage_error(PROG, USAGE, other.unexpected()),
+            Ok(Some(other)) => {
+                let s = stray(&other);
+                extras.add(&mut p, s);
+            }
             Ok(None) => break,
             Err(e) => return usage_error(PROG, USAGE, e),
         }
+    }
+    if let Some(message) = extras.message() {
+        return usage_error(PROG, USAGE, message);
     }
 
     let kitty = Kitty::new(PROG);
