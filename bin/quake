@@ -45,7 +45,11 @@ main=$(grep -o '@kitty-[0-9]\+' /proc/net/unix | sort -u | head -1)
 case $name in
     sessions)
         lines=30
-        picker="python3 $helpers/kitty-zoxide-sessions.py --ansi --target=window"
+        if [ -x "$HOME/.local/bin/kitty-sessions" ] && [ -z "${KITTY_SESSIONS_PY:-}" ]; then
+            picker="$HOME/.local/bin/kitty-sessions sessions --ansi --target=window"
+        else
+            picker="python3 $helpers/kitty-zoxide-sessions.py --ansi --target=window"
+        fi
         ;;
     *)
         echo "usage: quake sessions" >&2

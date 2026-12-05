@@ -14,7 +14,13 @@
 #             for `launch --type=background`, which discards output and would
 #             otherwise make failures invisible. Never use it for overlays:
 #             their stdout *is* the interface.
+#
+# The scripts ported to Rust run as `kitty-sessions <subcommand>` instead,
+# with the same flags, so a binding keeps naming the script. The Python runs
+# when the binary isn't installed, or with KITTY_SESSIONS_PY=1 set.
 set -eu
+
+rust=$HOME/.local/bin/kitty-sessions
 
 log=''
 if [ "${1:-}" = '--log' ]; then
@@ -39,9 +45,26 @@ case $name in
     *)   path=$dir/session-management/$name ;;
 esac
 
-if [ -n "$log" ]; then
-    logfile=${TMPDIR:-/tmp}/kitty-$(basename "$name" .py).log
-    exec python3 "$path" "$@" >>"$logfile" 2>&1
+case $name in
+    tab-picker.py)                sub=tabs ;;
+    kitty-zoxide-sessions.py)     sub=sessions ;;
+    attention-picker.py)          sub=attention ;;
+    agent-overview.py)            sub=overview ;;
+    cycle-session.py)             sub=cycle ;;
+    focus-or-launch-tool-tab.py)  sub=tool-tab ;;
+    agentctl.py)                  sub=agent ;;
+    *)                            sub='' ;;
+esac
+
+if [ -n "$sub" ] && [ -x "$rust" ] && [ -z "${KITTY_SESSIONS_PY:-}" ]; then
+    set -- "$rust" "$sub" "$@"
+else
+    set -- python3 "$path" "$@"
 fi
 
-exec python3 "$path" "$@"
+if [ -n "$log" ]; then
+    logfile=${TMPDIR:-/tmp}/kitty-$(basename "$name" .py).log
+    exec "$@" >>"$logfile" 2>&1
+fi
+
+exec "$@"

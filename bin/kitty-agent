@@ -11,9 +11,19 @@
 # One name on PATH and one name in an MCP config, because `mcp` being a
 # subcommand rather than a second binary is what makes
 #   claude mcp add kitty-agents -- ~/.config/kitty/bin/kitty-agent mcp
-# read like a sentence. The logic lives in session-management/, under names
-# python can actually import — which a hyphenated one is not.
+# read like a sentence. Both run as `kitty-sessions agent` / `kitty-sessions
+# mcp` (kitty-sessions/); the Python in session-management/ runs when the
+# binary isn't installed, or with KITTY_SESSIONS_PY=1 set.
 set -eu
+
+rust=$HOME/.local/bin/kitty-sessions
+if [ -x "$rust" ] && [ -z "${KITTY_SESSIONS_PY:-}" ]; then
+    if [ "${1:-}" = 'mcp' ]; then
+        shift
+        exec "$rust" mcp "$@"
+    fi
+    exec "$rust" agent "$@"
+fi
 
 # Derived from this script's own location rather than $KITTY_CONFIG_DIR, which
 # kitty does not export to launched programs.
