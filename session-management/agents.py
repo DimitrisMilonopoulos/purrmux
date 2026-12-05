@@ -613,9 +613,8 @@ def clear_attention(window_id: int) -> int:
 # --- driving agents, not just watching them ---------------------------------
 #
 # Everything above reads. What follows acts: it opens agent windows, types into
-# them and closes them. It was written for the phone TUI's "new agent" screen
-# and lifted here when agentctl.py and the MCP server wanted the same verbs, so
-# that a human pressing `n` and an agent calling a tool go down one path.
+# them and closes them. agentctl.py and the MCP server share it, so a human at
+# the CLI and an agent calling a tool go down one path.
 
 
 def read_lines(*command: str) -> list[str]:

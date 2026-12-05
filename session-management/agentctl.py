@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Drive the agents running in kitty from outside them.
 
-The pickers in this directory are the same verbs behind a keypress: the
-overview focuses a window, the phone TUI types into one, its ``n`` screen
-starts one. This is those verbs with no UI in front of them, so a script — or
-an agent, through ``agent_mcp.py`` — can do the same things.
+The pickers in this directory are some of the same verbs behind a keypress:
+the overview focuses a window, the attention picker clears one. This is those
+verbs with no UI in front of them, so a script — or an agent, through
+``agent_mcp.py`` — can do the same things.
 
 Everything goes through ``agents.py``, which is also what the sidebar, the
 overview and the ignis deck read, so nothing here can disagree with what you

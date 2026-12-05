@@ -219,33 +219,6 @@ The hooks report state into kitty user vars: `agent_attention` (plus `agent_name
 
 `blocked`, `done` and `error` also raise attention when the window isn't focused. Tabs running an agent that hasn't reported (no hooks installed, or a fresh session) fall back to `waiting` when attention is set and `running` otherwise, based on the process in `AGENT_EXES`.
 
-## Agents from your phone
-
-`session-management/agent-tui.py` shows the same state as the overview, laid out for a screen you hold upright: one column, three lines an agent, and a reply bar. It is a [Textual](https://textual.textualize.io) app run by uv, so there is nothing to install first — the shebang fetches textual the first time:
-
-```sh
-ssh box -t .config/kitty/session-management/agent-tui.py
-```
-
-Under about 90 columns it shows the list, then one agent's screen once you pick one, and `escape` goes back; wider than that, both sit side by side. `☰` in the corner — or `b` — takes the list away and brings it back: in portrait that is the same swap as picking an agent and going back, and wider it folds the list off so a screen has the whole window. The list refreshes every couple of seconds; an open screen refreshes about twice a second. kitty has no way to push a pane's output — its watcher hooks cover resize, focus, title, user vars and command start/stop, and Kovid's [own advice](https://github.com/kovidgoyal/kitty/discussions/8578) for watching anything else is a timer — so this polls, and holds the [control socket](https://sw.kovidgoyal.net/kitty/rc_protocol/) open to make polling cheap. A screen `kitten @ get-text` fetches in 39ms comes back in 0.4ms down a connection that is already open, because nearly all of that call was the process. `ls` keeps the slower clock: its 36ms is kitty serialising every window, which an open socket does nothing about. Identical frames aren't redrawn, and any failure on the socket falls back to `kitten @` — kitty documents a connection per query, so a held one is a courtesy rather than a promise. The fzf overview's preview reads the same way. Rows and buttons are tap targets if your ssh client sends mouse events.
-
-The reply bar is what makes it worth carrying: `1` `2` `3` answer a numbered permission prompt, `⏎` `esc` and `^C` do what they say, and anything typed in the input is sent with a newline. `enter` opens, `escape` goes back, `r` refreshes, `x` clears attention, `f` focuses that window back on the desktop, `i` interrupts, `w` toggles wrapping, `[` and `]` resize the list beside the screen, `q` quits.
-
-It takes its colours from the kitty it is driving rather than from the phone: `kitten @ get-colors` reports the live palette over the same socket, a textual theme is cut from it, and the SGR codes `agents.py` uses for the fzf list and the sidebar dots are resolved against that palette — so the TUI is Gruvbox while kitty is, and changes with it. Each row carries a band of its status behind the full width, loud for the ones wanting you and barely there for the rest, which is the sidebar's trick: a band costs no columns, and columns are the scarce thing on a phone.
-
-`n` starts a new agent, which is three lists: a folder (the ones with agents in them first, then `zoxide query -l`), then — if that folder's repo has more than one worktree — which worktree, then `claude`, `codex` or `opencode`, each shown with where its binary was found. Both folder steps filter as you type, and `enter` takes the top hit, so a worktree out of fifty is a few letters. It launches as
-
-```sh
-kitten @ launch --type=tab --cwd=<worktree> --tab-title=<agent> \
-  --var kitty_zoxide_session=<folder name> --match id:<a window in that session> --hold <agent>
-```
-
-`launch` runs the agent itself rather than a shell, with kitty's own environment — and kitty is started by the desktop session, whose `PATH` is `/usr/local/bin:/usr/bin`. `claude` in `~/.local/bin` is invisible to it, so the TUI resolves the binary on its own side, where the login `PATH` applies, and falls back to `$SHELL -l -c` for anything it still can't find. That is why the agent list shows the path it resolved.
-
-The user var is what makes the new tab group with its session everywhere else — the sidebar, the overview, the picker — since `agents.py` reads `kitty_zoxide_session` first. It goes in the OS window of an agent already running for that session, and gets an OS window of its own when there is none. `--hold` runs a shell once the agent exits, so quitting the agent leaves the tab rather than taking the window with it.
-
-Unlike the other scripts it is not launched by kitty, so there is no control socket to inherit: it finds a running instance from `pgrep kitty` and the pid-named socket `os-linux.conf`/`os-macos.conf` ask for, or takes one as `--to unix:@kitty-1234`. Reaching the machine is ssh's problem — Tailscale, a jump host, whatever you already use. Nothing here opens a port.
-
 ## Agents that start agents
 
 The hooks above let an agent tell you what it is doing. `bin/kitty-agent` is the other direction: it lets one agent start another, and watch it. Put `bin/` on your `PATH` — `fish_add_path $HOME/.config/kitty/bin`, or the equivalent — and `quake` and `kitty-run` come along with it.
@@ -260,7 +233,7 @@ kitty-agent wait 42                               # block until it stops working
 kitty-agent worktrees --repo ~/src/app
 ```
 
-`spawn` is `agent-tui.py`'s `n` key with no UI in front of it, so it lands in the same place: a tab beside an agent already running for that session, an OS window of its own when there is none.
+`spawn` lands in a predictable place: a tab beside an agent already running for that session, an OS window of its own when there is none.
 
 It joins that session twice over, because there are two of them. `kitty_zoxide_session` is the name the picker gives a session and what the sidebar, the overview and the deck group by; kitty keeps its own membership per window, and that is what `tab_bar_filter` and the tab navigation actions go by. kitty only hands a new window its source window's session when the cwd comes from that window too, and `spawn`'s never does — so without asking, a spawned window would belong to no session at all. Which is not merely untidy: this config filters the bar on `session:~ or session:^$`, so a session-less tab shows up in *every* OS window's sidebar at once and `next_tab` reaches it from all of them. So `spawn` passes `--add-to-session` by name, preferring whatever kitty already calls the session it is joining. It does not take your focus, and it does not pin a tab title — Claude Code writes what it is currently doing into the window title, and that is worth more than the word `claude` sitting there forever.
 
