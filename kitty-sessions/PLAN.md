@@ -6,7 +6,7 @@ behavioural spec until each subcommand is switched over.
 
 ## Status (2026-12-05)
 
-Steps 1–5 are done. `agent-tui.py` is out of scope (decision 2). Every ported subcommand
+Steps 1–5 are done. `agent-tui.py` was deleted instead of ported (decision 2). Every ported subcommand
 matches the Python on exit code, stdout, stderr and every `kitten`/`kitty`/
 `fzf` call it makes. The parity harness logs mutating calls through a shim
 instead of running them; reads go to the live instance.
@@ -26,10 +26,65 @@ The only diffs that show up between runs are clocks: an agent's age or
 `agent_status_at` ticking a second between the two processes' reads.
 Release build: 1.3 MB, `serde_json` and `lexopt` only. `cargo clippy` clean.
 
-Nothing is switched. Merged into master locally on 2026-12-05, not pushed.
-Installed for the MCP trial:
-`~/.local/bin/kitty-sessions` (release build), registered in user scope as
-`kitty-agents-rs` next to the Python `kitty-agents`.
+**Switched on 2026-12-05.** `bin/kitty-run` maps the ported script names to
+subcommands, so every binding in `keybinds.conf` runs Rust without changing;
+`bin/kitty-agent` (CLI and the `kitty-agents` MCP server) and `bin/quake`'s
+session picker run it too. All three fall back to the Python when
+`~/.local/bin/kitty-sessions` is missing, or with `KITTY_SESSIONS_PY=1` set.
+The trial entry `kitty-agents-rs` is gone, since `kitty-agents` is now Rust.
+
+Still Python: `agents.py` and `kitty-zoxide-sessions.py` as libraries Ignis
+imports (until the Rust shell), `tab_bar*` and `watchers/`.
+
+## Agent roster file (kitty → shell push)
+
+Agreed with the ignis-shell side on 2026-12-05, so the shell never polls `ls`.
+Written by `watchers/agent-attention.py` inside kitty.
+
+**Path:** `$XDG_RUNTIME_DIR/kitty-agents/<kitty pid>.json`, one per kitty
+instance. The directory is created `0700`. Writes are atomic: `<pid>.json.tmp`
+in the same directory, then a rename, so a watcher should ignore `*.tmp`. No
+file when kitty's environment has no `XDG_RUNTIME_DIR`.
+
+**Content:**
+
+```json
+{"version": 1, "pid": 12168, "listen_on": "unix:@kitty-12168", "updated_at": 1796498647.49,
+ "agents": [{"window_id": 2, "session": "quoting", "agent": "claude", "status": "blocked",
+             "has_attention": true, "title": "…", "cwd": "/home/dim/Dryft/quoting",
+             "status_at": "1796480000", "is_focused": false}]}
+```
+
+- `agents` is exactly what `collect_agents` returns for a live `ls`, field
+  for field and in its order (attention first, then `blocked`, `error`,
+  `waiting`, `done`, `working`, `starting`, `running`, `idle`, then title).
+  Verified against `ls` on the live instance.
+- `title` is the **tab** title (`tab.name or tab.title`), as in `collect_agents`.
+- `session` is `""` when there is none. `status_at` is the raw user var, a
+  string, `""` when unset.
+- `cwd` is read when the file is written (one readlink); no branch: the shell
+  computes it.
+- `listen_on` is kitty's own control address, `""` if it has none.
+- `updated_at` is when the roster last **changed**: the file is rewritten only
+  when `agents` differs. It is not a heartbeat, so an old value isn't stale.
+
+**When it is written:** once when the watcher loads (the first window of the
+instance), then ~50 ms (one kitty timer) after any burst of:
+`on_set_user_var` for `agent_*` and `kitty_zoxide_session` (which covers
+`launch --var` and `kitten @ set-user-vars`: both go through
+`Window.set_user_var`), `on_close` of an agent window, `on_title_change`
+in a tab holding an agent, `on_focus_change` of an agent window.
+
+**Not covered** (kitty fires no watcher event): a tab renamed with
+`set-tab-title`, and a cwd change on its own. Either shows up with the next
+write.
+
+**Removal:** registered with kitty's `boss.atexit.unlink`, which kitty's
+`kitten __atexit__` worker runs when kitty's end of the pipe closes, so on a
+crash too. The shell's pidfd check is a second line.
+
+**Activation:** kitty loads a watcher module once and caches it, so this
+arrives with the next kitty restart.
 
 ## Where this lives
 
@@ -52,10 +107,9 @@ Installed for the MCP trial:
 | `tab-picker.py` | 453 | fzf overlay; fzf calls back into itself (`--toggle-transform`) | `pane-mode w` |
 | `agent-overview.py` | 339 | fzf overlay; calls back into itself for `--list`/`--screen`/`--header`; posts reloads to `fzf --listen` | `ctrl+g o` |
 | `kitty-zoxide-sessions.py` | 1115 | fzf overlay plus session-file read/write | `ctrl+g k`, `bin/quake sessions`, Ignis `services/sessions` |
-| `agent-tui.py` | 767 | Textual app (run by `uv`), for a phone over ssh | Manual: `ssh box -t …/agent-tui.py` |
+| `agent-tui.py` | 767 | Textual app (run by `uv`), for a phone over ssh | Deleted 2026-12-05 |
 
-Every picker draws its UI with **fzf**, not with a TUI library. Only
-`agent-tui.py` has its own UI.
+Every picker draws its UI with **fzf**, not with a TUI library.
 
 ## What has to stay byte-compatible
 
@@ -168,14 +222,15 @@ approve that one.
   subcommands are hand-written on top.
 - No HTTP crate: the overview's POST to `fzf --listen` is a few lines over
   `TcpStream`.
-- No TUI crate: every picker draws with fzf, and `agent-tui` isn't ported.
+- No TUI crate: every picker draws with fzf, and `agent-tui` was deleted.
 
 ## Decisions (answered 2026-12-05)
 
 1. **Switching:** `bin/kitty-run` runs `kitty-sessions <sub>` in place of the
    script for a name, so `keybinds.conf` doesn't change. The binary lives in
    `~/.local/bin`. Each name is still switched only when you approve it.
-2. **agent-tui:** not ported, not planned. It stays Python as it is.
+2. **agent-tui:** deleted, not ported. With the Rust shell linking the
+   library, nothing else will import `agents.py`.
 3. **Mutating commands** keep going through `kitten @`. Native payloads would
    be a separate change.
 4. **MCP:** a trial first. `kitty-agents-rs` (`~/.local/bin/kitty-sessions
@@ -212,6 +267,13 @@ These are the spec, so the port reproduces them. Each is noted where it lives:
   plain. Piped output is identical.
 
 ## Known differences, not worth reproducing
+
+- `--help` and usage text. Errors use argparse's wording (strays collected
+  into one `unrecognized arguments:` line after the required check, `.py`
+  prog names where argparse defaults to them), but `--help` prints only the
+  usage line, usage lines don't re-wrap to `COLUMNS`, and `kitty-agent`'s
+  subcommand errors show the top-level usage, not e.g. `kitty-agent screen`'s.
+  Exact parity needs argparse's HelpFormatter ported. No binding reaches it.
 
 - The protocol header's `version` is a constant `0.42.0`; the Python asks
   `kitten --version` on every run (~40 ms). kitty only uses the field to refuse
